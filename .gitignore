@@ -1,0 +1,23 @@
+# Build outputs
+.gradle/
+build/
+app/build/
+native/build/
+app/src/main/jniLibs/
+app/src/main/assets/cacert.pem
+*.apk
+*.aab
+
+# Local machine / secrets
+local.properties
+keystore.properties
+*.jks
+*.keystore
+
+# IDE / OS
+.idea/
+*.iml
+.DS_Store
+
+# Release artifacts
+dist/

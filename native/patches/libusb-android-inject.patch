@@ -1,0 +1,166 @@
+diff --git a/libusb/os/linux_usbfs.c b/libusb/os/linux_usbfs.c
+index 442be82..8649ec0 100644
+--- a/libusb/os/linux_usbfs.c
++++ b/libusb/os/linux_usbfs.c
+@@ -100,6 +100,105 @@ static int init_count = 0;
+ /* Serialize scan-devices, event-thread, and poll */
+ usbi_mutex_static_t linux_hotplug_lock = USBI_MUTEX_INITIALIZER;
+ 
++#ifdef LIBUSB_ANDROID_INJECT
++/* Android apps cannot open /dev/bus/usb nor listen to uevents. Instead the app
++ * reports devices it has permission for (via UsbManager) and provides a
++ * callback that opens a fresh usbfs fd for a given bus/address. Every libusb
++ * open gets its own file description, so contexts never share URBs. */
++#define ANDROID_MAX_DEVICES 16
++typedef int (*libusb_android_open_cb)(uint8_t busnum, uint8_t devaddr, void *user_data);
++void libusb_android_set_open_callback(libusb_android_open_cb cb, void *user_data);
++int libusb_android_device_attached(uint8_t busnum, uint8_t devaddr);
++void libusb_android_device_detached(uint8_t busnum, uint8_t devaddr);
++
++static usbi_mutex_static_t android_lock = USBI_MUTEX_INITIALIZER;
++static uint16_t android_devices[ANDROID_MAX_DEVICES]; /* busnum << 8 | devaddr, 0 = free */
++static libusb_android_open_cb android_open_cb;
++static void *android_open_user_data;
++
++static int android_find(uint16_t id)
++{
++	int i;
++	for (i = 0; i < ANDROID_MAX_DEVICES; i++)
++		if (android_devices[i] == id)
++			return i;
++	return -1;
++}
++
++__attribute__((visibility("default")))
++void libusb_android_set_open_callback(libusb_android_open_cb cb, void *user_data)
++{
++	android_open_cb = cb;
++	android_open_user_data = user_data;
++}
++
++__attribute__((visibility("default")))
++int libusb_android_device_attached(uint8_t busnum, uint8_t devaddr)
++{
++	uint16_t id = (uint16_t)(busnum << 8 | devaddr);
++	int slot;
++
++	usbi_mutex_static_lock(&android_lock);
++	slot = android_find(id);
++	if (slot < 0)
++		slot = android_find(0);
++	if (slot >= 0)
++		android_devices[slot] = id;
++	usbi_mutex_static_unlock(&android_lock);
++	if (slot < 0)
++		return LIBUSB_ERROR_NO_MEM;
++
++	usbi_mutex_static_lock(&linux_hotplug_lock);
++	linux_hotplug_enumerate(busnum, devaddr, NULL);
++	usbi_mutex_static_unlock(&linux_hotplug_lock);
++	return LIBUSB_SUCCESS;
++}
++
++__attribute__((visibility("default")))
++void libusb_android_device_detached(uint8_t busnum, uint8_t devaddr)
++{
++	uint16_t id = (uint16_t)(busnum << 8 | devaddr);
++	int slot;
++
++	usbi_mutex_static_lock(&android_lock);
++	slot = android_find(id);
++	if (slot >= 0)
++		android_devices[slot] = 0;
++	usbi_mutex_static_unlock(&android_lock);
++
++	usbi_mutex_static_lock(&linux_hotplug_lock);
++	linux_device_disconnected(busnum, devaddr);
++	usbi_mutex_static_unlock(&linux_hotplug_lock);
++}
++
++static int android_open(uint8_t busnum, uint8_t devaddr)
++{
++	int known, fd;
++
++	usbi_mutex_static_lock(&android_lock);
++	known = android_find((uint16_t)(busnum << 8 | devaddr)) >= 0;
++	usbi_mutex_static_unlock(&android_lock);
++	if (!known || !android_open_cb)
++		return LIBUSB_ERROR_NO_DEVICE;
++	fd = android_open_cb(busnum, devaddr, android_open_user_data);
++	return fd >= 0 ? fd : LIBUSB_ERROR_ACCESS;
++}
++
++static int android_scan_devices(struct libusb_context *ctx)
++{
++	uint16_t ids[ANDROID_MAX_DEVICES];
++	int i;
++
++	usbi_mutex_static_lock(&android_lock);
++	memcpy(ids, android_devices, sizeof(ids));
++	usbi_mutex_static_unlock(&android_lock);
++	for (i = 0; i < ANDROID_MAX_DEVICES; i++)
++		if (ids[i])
++			linux_enumerate_device(ctx, (uint8_t)(ids[i] >> 8), (uint8_t)ids[i], NULL);
++	return LIBUSB_SUCCESS;
++}
++#endif
++
+ static int open_sysfs_attr(struct libusb_context *ctx,
+ 	const char *sysfs_dir, const char *attr);
+ static int read_sysfs_attr(struct libusb_context *ctx,
+@@ -195,6 +294,16 @@ static int get_usbfs_fd(struct libusb_device *dev, int access_mode, int silent)
+ 	char path[24];
+ 	int fd;
+ 
++#ifdef LIBUSB_ANDROID_INJECT
++	UNUSED(path);
++	UNUSED(silent);
++	UNUSED(ctx);
++	fd = android_open(dev->bus_number, dev->device_address);
++	if (fd >= 0 && access_mode == O_RDONLY)
++		lseek(fd, 0, SEEK_SET);
++	return fd;
++#endif
++
+ 	if (usbdev_names)
+ 		snprintf(path, sizeof(path), USBDEV_PATH "/usbdev%u.%u",
+ 			dev->bus_number, dev->device_address);
+@@ -412,6 +521,17 @@ static int op_init(struct libusb_context *ctx)
+ 		return LIBUSB_SUCCESS;
+ 	}
+ 
++#ifdef LIBUSB_ANDROID_INJECT
++	/* sysfs is mounted but not readable for apps; no uevent monitor either */
++	sysfs_available = 0;
++	usbi_mutex_static_lock(&linux_hotplug_lock);
++	r = android_scan_devices(ctx);
++	usbi_mutex_static_unlock(&linux_hotplug_lock);
++	if (r == LIBUSB_SUCCESS)
++		init_count++;
++	return r;
++#endif
++
+ 	r = LIBUSB_SUCCESS;
+ 	if (init_count == 0) {
+ 		/* start up hotplug event handler */
+@@ -439,6 +559,10 @@ static void op_exit(struct libusb_context *ctx)
+ 	}
+ 
+ 	assert(init_count != 0);
++#ifdef LIBUSB_ANDROID_INJECT
++	init_count--;
++	return;
++#endif
+ 	if (!--init_count) {
+ 		/* tear down event handler */
+ 		linux_stop_event_monitor();
+@@ -684,7 +808,9 @@ static int linux_scan_devices(struct libusb_context *ctx)
+ 
+ static void op_hotplug_poll(void)
+ {
++#ifndef LIBUSB_ANDROID_INJECT
+ 	linux_hotplug_poll();
++#endif
+ }
+ 
+ static int open_sysfs_attr(struct libusb_context *ctx,

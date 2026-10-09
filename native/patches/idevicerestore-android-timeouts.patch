@@ -1,0 +1,74 @@
+diff --git a/src/dfu.c b/src/dfu.c
+index 6ba23e7..9e5bebe 100644
+--- a/src/dfu.c
++++ b/src/dfu.c
+@@ -480,7 +480,7 @@ int dfu_enter_recovery(struct idevicerestore_client_t* client, plist_t build_ide
+ 			return -1;
+ 		}
+ 		logger(LL_DEBUG, "Waiting for device to reconnect...\n");
+-		cond_wait_timeout(&client->device_event_cond, &client->device_event_mutex, 10000);
++		cond_wait_timeout(&client->device_event_cond, &client->device_event_mutex, 180000); /* DFU_ANDROID: was 10000 */
+ 		if ((client->mode != MODE_DFU && client->mode != MODE_RECOVERY) || (client->flags & FLAG_QUIT)) {
+ 			mutex_unlock(&client->device_event_mutex);
+ 			if (!(client->flags & FLAG_QUIT)) {
+@@ -651,7 +651,7 @@ int dfu_enter_recovery(struct idevicerestore_client_t* client, plist_t build_ide
+ 		return -1;
+ 	}
+ 	logger(LL_DEBUG, "Waiting for device to reconnect in recovery mode...\n");
+-	cond_wait_timeout(&client->device_event_cond, &client->device_event_mutex, 10000);
++	cond_wait_timeout(&client->device_event_cond, &client->device_event_mutex, 180000); /* DFU_ANDROID: was 10000 */
+ 	if (client->mode != MODE_RECOVERY || (client->flags & FLAG_QUIT)) {
+ 		mutex_unlock(&client->device_event_mutex);
+ 		if (!(client->flags & FLAG_QUIT)) {
+diff --git a/src/idevicerestore.c b/src/idevicerestore.c
+index 11d7ec4..c9a8b8a 100644
+--- a/src/idevicerestore.c
++++ b/src/idevicerestore.c
+@@ -849,7 +849,7 @@ int idevicerestore_start(struct idevicerestore_client_t* client)
+ 		}
+ 		dfu_client_free(client);
+ 		logger(LL_DEBUG, "Waiting for device to reconnect in DFU mode...\n");
+-		cond_wait_timeout(&client->device_event_cond, &client->device_event_mutex, 20000);
++		cond_wait_timeout(&client->device_event_cond, &client->device_event_mutex, 180000); /* DFU_ANDROID: was 20000 */
+ 		if (client->mode != MODE_DFU || (client->flags & FLAG_QUIT)) {
+ 			mutex_unlock(&client->device_event_mutex);
+ 			if (!(client->flags & FLAG_QUIT)) {
+@@ -1470,7 +1470,7 @@ int idevicerestore_start(struct idevicerestore_client_t* client)
+ 		}
+ 		recovery_client_free(client);
+ 		logger(LL_DEBUG, "Waiting for device to reconnect in recovery mode...\n");
+-		cond_wait_timeout(&client->device_event_cond, &client->device_event_mutex, 60000);
++		cond_wait_timeout(&client->device_event_cond, &client->device_event_mutex, 180000); /* DFU_ANDROID: was 60000 */
+ 		if (client->mode != MODE_RECOVERY || (client->flags & FLAG_QUIT)) {
+ 			mutex_unlock(&client->device_event_mutex);
+ 			if (!(client->flags & FLAG_QUIT)) {
+@@ -1541,7 +1541,7 @@ int idevicerestore_start(struct idevicerestore_client_t* client)
+ 	if (client->mode != MODE_RESTORE) {
+ 		mutex_lock(&client->device_event_mutex);
+ 		logger(LL_INFO, "Waiting for device to enter restore mode...\n");
+-		cond_wait_timeout(&client->device_event_cond, &client->device_event_mutex, 300000);
++		cond_wait_timeout(&client->device_event_cond, &client->device_event_mutex, 480000); /* DFU_ANDROID: was 300000 */
+ 		if (client->mode != MODE_RESTORE || (client->flags & FLAG_QUIT)) {
+ 			mutex_unlock(&client->device_event_mutex);
+ 			logger(LL_ERROR, "Device failed to enter restore mode.\n");
+diff --git a/src/restore.c b/src/restore.c
+index 04bc7ab..0775c22 100644
+--- a/src/restore.c
++++ b/src/restore.c
+@@ -5355,14 +5355,14 @@ static int restore_wait_for_reconnect(struct idevicerestore_client_t* client)
+ 		idevice_free(client->restore->device);
+ 		client->restore->device = NULL;
+ 	}
+-	for (i = 0; i < 10; i++) {
++	for (i = 0; i < 180; i++) { /* DFU_ANDROID: was 10 */
+ 		sleep(1);
+ 		if (restore_open_with_timeout(client) == 0) {
+ 			logger(LL_INFO, "Device reappeared, reconnected to restored\n");
+ 			return 0;
+ 		}
+ 	}
+-	logger(LL_ERROR, "Device did not reappear after 10 seconds\n");
++	logger(LL_ERROR, "Device did not reappear after 180 seconds\n");
+ 	return -1;
+ }
+ #endif

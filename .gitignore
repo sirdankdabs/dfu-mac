@@ -1,0 +1,29 @@
+# 构建产物（build/ 已覆盖 app/build、native/build 等子目录）
+.gradle/
+build/
+app/src/main/jniLibs/
+app/src/main/assets/cacert.pem
+*.apk
+*.aab
+*.hprof
+captures/
+
+# 本机配置与密钥
+local.properties
+keystore.properties
+*.jks
+*.keystore
+
+# CI 稳定签名：密钥库随仓库分发（私有仓库），让每次构建的 APK 可互相覆盖安装。
+# 仓库转公开或密钥泄露时请更换（重新生成 keystore + keystore.properties，使用者需卸载重装一次）。
+!keystore.properties
+
+# IDE / 系统
+.idea/
+.kotlin/
+.cxx/
+*.iml
+.DS_Store
+
+# 发布产物
+dist/

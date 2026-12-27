@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">DFU Mac</string>
+    <string name="ok">确定</string>
+    <string name="cancel">取消</string>
+    <string name="share_log">分享日志</string>
+    <string name="notification_text">随时可以开始恢复你的 Mac。过程中请保持应用开启。</string>
+</resources>

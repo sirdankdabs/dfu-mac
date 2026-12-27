@@ -1,0 +1,87 @@
+name: Android APK
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build DFU-Mac.apk (arm64-v8a)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      - name: Remove preinstalled NDKs (we install our own; frees ~10 GB)
+        run: sudo rm -rf "$ANDROID_HOME/ndk"
+
+      - name: Install Android SDK components (NDK r30, platform 36)
+        run: |
+          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | sort -V | tail -1)"
+          test -n "$SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+          "$SDKMANAGER" "ndk;30.0.16248370" "platforms;android-36" "build-tools;36.0.0" >/dev/null
+          test -d "$ANDROID_HOME/ndk/30.0.16248370"
+          # Pin the NDK so build.sh uses exactly r30, whatever else the runner image ships.
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/30.0.16248370" >> "$GITHUB_ENV"
+
+      - name: Install native build tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq autoconf automake libtool pkg-config cmake ninja-build perl
+
+      # No submodules in this repo: native/build.sh shallow-fetches every pinned source
+      # (OpenSSL, curl, libzip, libusb, the libimobiledevice stack, usbmuxd, idevicerestore),
+      # applies the Android patches, and cross-compiles the arm64-v8a libraries into
+      # app/src/main/jniLibs/arm64-v8a.
+      - name: Build native libraries
+        run: ./native/build.sh
+
+      - name: Build release APK
+        run: ./gradlew assembleRelease --no-daemon
+
+      - name: Lint
+        run: ./gradlew lintRelease --no-daemon
+
+      - name: Verify APK signature
+        run: |
+          APK=app/build/outputs/apk/release/app-release.apk
+          BT="$(find "$ANDROID_HOME/build-tools" -maxdepth 1 -mindepth 1 -type d | sort -V | tail -1)"
+          "$BT/apksigner" verify --print-certs "$APK"
+
+      - name: Collect APK
+        run: |
+          APK=app/build/outputs/apk/release/app-release.apk
+          test -f "$APK"
+          cp "$APK" DFU-Mac.apk
+          ls -lh DFU-Mac.apk
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DFU-Mac-apk
+          path: DFU-Mac.apk
+          if-no-files-found: error
+
+      # Tag 构建（v*）额外把 APK 发布到 GitHub Releases，生成公开下载链接。
+      # 幂等：重复运行时若 release 已存在则改为上传/覆盖同名资产。
+      - name: Publish to GitHub Releases (tag builds)
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" DFU-Mac.apk --title "DFU Mac $GITHUB_REF_NAME" --generate-notes \
+            || gh release upload "$GITHUB_REF_NAME" DFU-Mac.apk --clobber
